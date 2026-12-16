@@ -1,0 +1,20 @@
+# The full stack: this frontend plus NodeBackend, built straight from its GitHub repository.
+#   docker compose up --build
+# Then open http://localhost:8080
+#
+# BACKEND_REF picks the NodeBackend branch or tag to build (default: main).
+services:
+  backend:
+    build: https://github.com/rogerrobertson-ops/NodeBackend.git#${BACKEND_REF:-main}
+    expose:
+      - "3000"
+
+  frontend:
+    build: .
+    environment:
+      API_UPSTREAM: http://backend:3000
+    ports:
+      - "8080:8080"
+    depends_on:
+      backend:
+        condition: service_healthy

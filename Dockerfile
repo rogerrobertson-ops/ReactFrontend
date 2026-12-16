@@ -1,15 +1,24 @@
-FROM node:18
+# syntax=docker/dockerfile:1
 
-ENV HOME=/home/app
+# ---- Build the static site --------------------------------------------------------------
+FROM node:24-alpine AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY . .
+RUN npm run build
 
-COPY package.json $HOME/node_docker/
+# ---- Serve it with nginx, running as a non-root user ------------------------------------
+FROM nginxinc/nginx-unprivileged:1.28-alpine
 
-WORKDIR $HOME/node_docker
+# Where /api/* is forwarded. Override per environment, e.g. -e API_UPSTREAM=http://backend.internal:3000
+ENV API_UPSTREAM=http://backend:3000 \
+    NGINX_ENVSUBST_FILTER=^API_UPSTREAM$
 
-RUN npm install --silent --progress=false
+COPY nginx/security-headers.conf /etc/nginx/snippets/security-headers.conf
+COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
+COPY --from=build /app/dist /usr/share/nginx/html
 
-COPY . $HOME/node_docker
-
-EXPOSE 3000
-
-CMD ["npm", "start"]
+EXPOSE 8080
+HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
+  CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1
