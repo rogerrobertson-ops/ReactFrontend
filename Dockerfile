@@ -9,7 +9,7 @@ COPY . .
 RUN npm run build
 
 # ---- Serve it with nginx, running as a non-root user ------------------------------------
-FROM nginxinc/nginx-unprivileged:1.28-alpine
+FROM nginxinc/nginx-unprivileged:1.31-alpine
 
 # Where /api/* is forwarded. Override per environment, e.g. -e API_UPSTREAM=http://backend.internal:3000
 ENV API_UPSTREAM=http://backend:3000 \
