@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Lint, test, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --omit=dev --audit-level=high
+
+  full-stack:
+    name: Full stack with NodeBackend
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Choose the NodeBackend version
+        run: |
+          # For changes made in both repos together: use the NodeBackend branch with the
+          # same name as this branch if there is one, otherwise main.
+          ref="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+          if ! git ls-remote --exit-code --heads https://github.com/rogerrobertson-ops/NodeBackend.git "$ref" >/dev/null; then
+            ref=main
+          fi
+          echo "Using NodeBackend@$ref"
+          echo "BACKEND_REF=$ref" >> "$GITHUB_ENV"
+
+      - name: Start frontend and backend
+        run: docker compose up -d --build --wait
+
+      - name: Exercise the app through nginx
+        run: |
+          set -x
+          curl -fs http://localhost:8080/healthz
+          curl -fs http://localhost:8080/ | grep -q '<div id="root">'
+          curl -fs http://localhost:8080/some/client/route | grep -q '<div id="root">'   # SPA fallback
+          id=$(curl -fs -X POST http://localhost:8080/api/tasks -H 'Content-Type: application/json' \
+                 -d '{"title":"from CI"}' | jq -r .id)
+          curl -fs http://localhost:8080/api/tasks | jq -e --arg id "$id" 'map(.id) | index($id) != null'
+          curl -fs -X PATCH "http://localhost:8080/api/tasks/$id" -H 'Content-Type: application/json' \
+            -d '{"done":true}' | jq -e '.done == true'
+          headers=$(curl -fsI http://localhost:8080/)
+          grep -qi '^content-security-policy:' <<< "$headers"
+          grep -qi '^x-frame-options: DENY' <<< "$headers"
+          if grep -qi '^server: nginx/' <<< "$headers"; then echo "nginx version exposed"; exit 1; fi
+          test "$(docker compose exec -T frontend id -u)" != "0"
+
+      - name: Logs
+        if: always()
+        run: docker compose logs --no-color
+
+      - name: Stop
+        if: always()
+        run: docker compose down
